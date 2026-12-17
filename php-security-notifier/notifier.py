@@ -24,7 +24,8 @@ import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -33,8 +34,8 @@ STATE_FILE = BASE_DIR / "state.json"
 
 USER_AGENT = "php-security-notifier/1.0 (+https://github.com/)"
 HTTP_TIMEOUT = 30            # 秒
-MAX_SEEN_PER_FEED = 1000     # フィードごとに覚えておく記事IDの数
 MAX_POSTS_PER_FEED = 10      # 1回の実行で1フィードから投稿する最大件数
+MAX_AGE_DAYS = 3             # これより古い日付の記事は、新着扱いでも通知しない
 FAIL_ALERT_THRESHOLD = 6     # 連続で取得に失敗したら Discord に警告する回数
 
 ATOM_NS = "{http://www.w3.org/2005/Atom}"
@@ -105,6 +106,27 @@ def parse_feed(xml_bytes):
                 "summary": _text(item.find("description")),
             })
     return items
+
+
+def parse_date(text):
+    """RSS(RFC 822) と Atom(ISO 8601) の日付を解釈。解釈できなければ None。"""
+    if not text:
+        return None
+    try:
+        dt = parsedate_to_datetime(text)
+    except (TypeError, ValueError, IndexError):
+        try:
+            dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def is_recent(item, now):
+    dt = parse_date(item["date"])
+    return dt is None or dt >= now - timedelta(days=MAX_AGE_DAYS)
 
 
 def matches(item, include_patterns):
@@ -187,7 +209,8 @@ def run(webhook_url, dry_run=False):
 
     state = load_json(STATE_FILE, {})
     changed = False
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_dt = datetime.now(timezone.utc)
+    now = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     for feed in feeds:
         if not feed.get("enabled", True):
@@ -212,10 +235,12 @@ def run(webhook_url, dry_run=False):
 
         seen = set(fstate["seen"])
         new_items = [it for it in items if it["id"] and it["id"] not in seen]
+        # 「通知済み」の記録は、今フィードに載っている全記事のIDにする（件数で切り捨てない）
+        current_ids = sorted({it["id"] for it in items if it["id"]})
 
         if not fstate.get("initialized"):
             # 初回は既存の記事を「通知済み」として記録するだけ（過去記事を大量に流さない）
-            fstate["seen"] = [it["id"] for it in items][:MAX_SEEN_PER_FEED]
+            fstate["seen"] = current_ids
             fstate["initialized"] = True
             fstate["initialized_at"] = now
             changed = True
@@ -225,20 +250,23 @@ def run(webhook_url, dry_run=False):
                 dry_run=dry_run)
             continue
 
-        targets = [it for it in new_items if matches(it, feed.get("include_title_patterns", []))]
-        # フィードは新しい順なので、古い順に並べ替えて投稿
-        for it in reversed(targets[:MAX_POSTS_PER_FEED]):
+        targets = [it for it in new_items
+                   if matches(it, feed.get("include_title_patterns", [])) and is_recent(it, now_dt)]
+        skipped_old = sum(1 for it in new_items
+                          if matches(it, feed.get("include_title_patterns", [])) and not is_recent(it, now_dt))
+        if skipped_old:
+            print(f"[info] {key}: {MAX_AGE_DAYS}日より古い記事 {skipped_old} 件は通知せず既読にしました")
+        # 日付の古い順に投稿
+        targets.sort(key=lambda it: parse_date(it["date"]) or now_dt)
+        targets = targets[-MAX_POSTS_PER_FEED:] if len(targets) > MAX_POSTS_PER_FEED else targets
+        for it in targets:
             post_discord(webhook_url, embed=build_embed(feed, it), dry_run=dry_run)
             print(f"[post] {key}: {it['title']}")
-        if len(targets) > MAX_POSTS_PER_FEED:
-            post_discord(webhook_url, content=(
-                f"ほかに {len(targets) - MAX_POSTS_PER_FEED} 件の新着があります（{clean(key, 100)}）。"),
-                dry_run=dry_run)
-
-        if new_items:
-            # フィルタで除外した記事も「既読」にして、次回また判定しないようにする
-            fstate["seen"] = ([it["id"] for it in new_items] + fstate["seen"])[:MAX_SEEN_PER_FEED]
+        if new_items or fstate["seen"] != current_ids:
+            # フィルタで除外した記事も含め、今フィードにある全記事を「既読」にする
+            fstate["seen"] = current_ids
             changed = True
+        if new_items:
             print(f"[info] {key}: 新着 {len(new_items)} 件 / うち通知 {len(targets)} 件")
         else:
             print(f"[info] {key}: 新着なし")
