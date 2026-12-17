@@ -1,0 +1,30 @@
+[
+  {
+    "name": "php.net ニュース",
+    "url": "https://www.php.net/feed.atom",
+    "include_title_patterns": [],
+    "color": "#777BB3",
+    "enabled": true
+  },
+  {
+    "name": "ALAS Amazon Linux 2023 (PHP)",
+    "url": "https://alas.aws.amazon.com/AL2023/alas.rss",
+    "include_title_patterns": [":\\s*php"],
+    "color": "#FF9900",
+    "enabled": true
+  },
+  {
+    "name": "AWS Security Bulletins",
+    "url": "https://aws.amazon.com/security/security-bulletins/rss/feed/",
+    "include_title_patterns": [],
+    "color": "#232F3E",
+    "enabled": true
+  },
+  {
+    "name": "ALAS Amazon Linux 2 (PHP)",
+    "url": "https://alas.aws.amazon.com/AL2/alas.rss",
+    "include_title_patterns": ["php"],
+    "color": "#FFB84D",
+    "enabled": false
+  }
+]
