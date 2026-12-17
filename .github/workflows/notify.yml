@@ -1,0 +1,39 @@
+name: PHP / AWS セキュリティ情報の監視
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"    # 5分ごと（GitHub の混雑状況により遅れることがあります）
+  workflow_dispatch:          # Actions 画面の「Run workflow」から手動実行もできます
+
+permissions:
+  contents: write             # 通知済みの記録(state.json)をリポジトリに保存するため
+
+concurrency:
+  group: security-notifier
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: php-security-notifier   # スクリプトを置いたフォルダ
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: フィードを確認して Discord に通知
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: python3 notifier.py
+
+      - name: 通知済みの記録を保存
+        run: |
+          if [ -n "$(git status --porcelain state.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add state.json
+            git commit -m "Update notifier state"
+            git push
+          fi
