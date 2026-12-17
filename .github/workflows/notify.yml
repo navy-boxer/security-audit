@@ -2,11 +2,11 @@ name: PHP / AWS セキュリティ情報の監視
 
 on:
   schedule:
-    - cron: "*/5 * * * *"    # 5分ごと（GitHub の混雑状況により遅れることがあります）
-  workflow_dispatch:          # Actions 画面の「Run workflow」から手動実行もできます
+    - cron: "3-58/5 * * * *"   # 5分ごと（毎時3分,8分,13分…）。混雑する毎時0分を避ける
+  workflow_dispatch:           # Actions 画面の「Run workflow」から手動実行もできます
 
 permissions:
-  contents: write             # 通知済みの記録(state.json)をリポジトリに保存するため
+  contents: write              # 通知済みの記録(state.json)をリポジトリに保存するため
 
 concurrency:
   group: security-notifier
